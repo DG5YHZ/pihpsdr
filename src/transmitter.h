@@ -233,6 +233,12 @@ extern void   tx_on(const TRANSMITTER *tx);
 extern void   tx_xmit_captured_data_start(const TRANSMITTER *tx);
 extern void   tx_xmit_captured_data_end(const TRANSMITTER *tx);
 
+#ifdef RADE
+extern void   tx_rade_start(TRANSMITTER *tx);
+extern void   tx_rade_stop(TRANSMITTER *tx);
+extern int    tx_rade_is_on(void);
+#endif
+
 extern void   tx_ps_getinfo(TRANSMITTER *tx);
 extern void   tx_ps_getmx(TRANSMITTER *tx);
 extern void   tx_ps_getpk(TRANSMITTER *tx);

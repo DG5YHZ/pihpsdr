@@ -28,11 +28,18 @@
 #include "new_menu.h"
 #include "radio.h"
 #include "vfo.h"
+#ifdef LIMERFE
+  #include "limerfe.h"
+#endif
 
 static GtkWidget *dialog = NULL;
 
 static GtkWidget *pa_container = NULL;
 static GtkWidget *watt_container = NULL;
+#ifdef LIMERFE
+  static GtkWidget *limerfe_container = NULL;
+  static GtkWidget *limerfe_status_label = NULL;
+#endif
 
 // we need all these "spin" widgets as a static variable
 // to continously update their displayed values during
@@ -43,7 +50,8 @@ static GtkWidget *spinlbl[11];
 
 enum _containers {
   PA_CONTAINER = 1,
-  WATT_CONTAINER
+  WATT_CONTAINER,
+  LIMERFE_CONTAINER
 };
 
 static int which_container = PA_CONTAINER;
@@ -110,6 +118,11 @@ static void sel_cb(GtkWidget *widget, gpointer data) {
   case WATT_CONTAINER:
     my_container = watt_container;
     break;
+#ifdef LIMERFE
+  case LIMERFE_CONTAINER:
+    my_container = limerfe_container;
+    break;
+#endif
   default:
     // We should never come here
     return;
@@ -193,6 +206,68 @@ static void trim_changed_cb(GtkWidget *widget, gpointer data) {
   }
 }
 
+#ifdef LIMERFE
+//
+// NOTE: these controls act on this machine's serial port directly and
+// are therefore only meaningful when NOT running as a remote client -
+// there is no client/server forwarding for LimeRFE settings (yet).
+//
+
+static void limerfe_refresh_status(void) {
+  if (limerfe_status_label == NULL) { return; }
+  char text[64];
+  limerfe_status_string(text, sizeof(text));
+  gtk_label_set_text(GTK_LABEL(limerfe_status_label), text);
+}
+
+static void limerfe_enable_cb(GtkWidget *widget, gpointer data) {
+  have_limerfe = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(widget));
+  if (have_limerfe) {
+    limerfe_init();
+  } else {
+    limerfe_close();
+  }
+  limerfe_refresh_status();
+}
+
+//cppcheck-suppress constParameterCallback
+static gboolean limerfe_recheck_cb(GtkWidget *widget, GdkEventButton *event, gpointer data) {
+  if (have_limerfe) {
+    limerfe_init();
+    limerfe_refresh_status();
+  }
+  return FALSE;
+}
+
+static void limerfe_serial_changed_cb(GtkWidget *widget, gpointer data) {
+  const char *text = gtk_entry_get_text(GTK_ENTRY(widget));
+  g_strlcpy(limerfe_serial, text, sizeof(limerfe_serial));
+  // Does not auto-reconnect: press "recheck" (or toggle the enable
+  // checkbox) after editing the port so a stale open connection isn't
+  // silently kept.
+}
+
+static void limerfe_hf_rx_port_cb(GtkWidget *widget, gpointer data) {
+  // 0 = J5 (default), 1 = J3. TX for HF..70 MHz is always J5.
+  limerfe_hf_rx_port = (gtk_combo_box_get_active(GTK_COMBO_BOX(widget)) == 1) ? LIMERFE_PORT_1 : LIMERFE_PORT_3;
+  // Re-apply immediately instead of waiting for the next band change.
+  limerfe_set_band(vfo[active_receiver->id].band);
+}
+
+static void limerfe_vhf_split_cb(GtkWidget *widget, gpointer data) {
+  // 0 = RX+TX on J3, 1 = RX on J3 / TX on J4 (>= 144 MHz)
+  limerfe_vhf_split = gtk_combo_box_get_active(GTK_COMBO_BOX(widget)) == 1;
+  limerfe_set_band(vfo[active_receiver->id].band);
+}
+
+static void limerfe_ptt_sel_cb(GtkWidget *widget, gpointer data) {
+  // data = Bandgruppe; Auswahl: 0=Aus, 1=RELAY_2 (GPIO0), 2=RELAY_3 (GPIO1), 3=beide
+  int group = GPOINTER_TO_INT(data);
+  int sel = gtk_combo_box_get_active(GTK_COMBO_BOX(widget));
+  limerfe_set_ptt_sel(group, (sel >= 0 && sel <= 3) ? sel : 0);
+}
+#endif
+
 void pa_menu(GtkWidget *parent) {
   GtkWidget *lbl, *btn, *mbtn, *sep;
   dialog = gtk_dialog_new();
@@ -224,6 +299,13 @@ void pa_menu(GtkWidget *parent) {
   gtk_widget_set_halign(btn, GTK_ALIGN_END);
   gtk_grid_attach(GTK_GRID(grid), btn, 5, row, 4, 1);
   g_signal_connect(btn, "toggled", G_CALLBACK(sel_cb), GINT_TO_POINTER(WATT_CONTAINER));
+#ifdef LIMERFE
+  btn = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(mbtn), "LimeRFE");
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), 0);
+  gtk_widget_set_halign(btn, GTK_ALIGN_END);
+  gtk_grid_attach(GTK_GRID(grid), btn, 9, row, 2, 1);
+  g_signal_connect(btn, "toggled", G_CALLBACK(sel_cb), GINT_TO_POINTER(LIMERFE_CONTAINER));
+#endif
   row++;
   sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
   gtk_widget_set_size_request(sep, -1, 3);
@@ -241,6 +323,86 @@ void pa_menu(GtkWidget *parent) {
   gtk_grid_set_column_spacing (GTK_GRID(watt_grid), 5);
   gtk_grid_set_row_spacing (GTK_GRID(watt_grid), 5);
   gtk_container_add(GTK_CONTAINER(watt_container), watt_grid);
+#ifdef LIMERFE
+  limerfe_container = gtk_fixed_new();
+  gtk_grid_attach(GTK_GRID(grid), limerfe_container, 0, row, 9, 1);
+  GtkWidget *limerfe_grid = gtk_grid_new();
+  gtk_grid_set_column_spacing (GTK_GRID(limerfe_grid), 10);
+  gtk_grid_set_row_spacing (GTK_GRID(limerfe_grid), 5);
+  gtk_container_add(GTK_CONTAINER(limerfe_container), limerfe_grid);
+  {
+    int lrow = 0;
+    GtkWidget *w;
+
+    w = gtk_check_button_new_with_label("LimeRFE aktivieren");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), have_limerfe);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), w, 0, lrow, 2, 1);
+    g_signal_connect(w, "toggled", G_CALLBACK(limerfe_enable_cb), NULL);
+
+    limerfe_status_label = gtk_label_new(NULL);
+    gtk_widget_set_halign(limerfe_status_label, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), limerfe_status_label, 2, lrow, 2, 1);
+    limerfe_refresh_status();
+    lrow++;
+
+    lbl = gtk_label_new("Serial-Port:");
+    gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), lbl, 0, lrow, 1, 1);
+    w = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(w), limerfe_serial);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), w, 1, lrow, 2, 1);
+    g_signal_connect(w, "changed", G_CALLBACK(limerfe_serial_changed_cb), NULL);
+    btn = gtk_button_new_with_label("Erneut prüfen");
+    gtk_grid_attach(GTK_GRID(limerfe_grid), btn, 3, lrow, 1, 1);
+    g_signal_connect(btn, "button-press-event", G_CALLBACK(limerfe_recheck_cb), NULL);
+    lrow++;
+
+    lbl = gtk_label_new("HF bis 70 MHz, RX-Anschluss (TX immer J5):");
+    gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), lbl, 0, lrow, 1, 1);
+    w = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, limerfe_port_name(LIMERFE_PORT_3));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, limerfe_port_name(LIMERFE_PORT_1));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(w), (limerfe_hf_rx_port == LIMERFE_PORT_1) ? 1 : 0);
+    my_combo_attach(GTK_GRID(limerfe_grid), w, 1, lrow, 1, 1);
+    g_signal_connect(w, "changed", G_CALLBACK(limerfe_hf_rx_port_cb), NULL);
+    lrow++;
+
+    lbl = gtk_label_new("Ab 144 MHz, Anschluss:");
+    gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), lbl, 0, lrow, 1, 1);
+    w = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "RX+TX gemeinsam (J3)");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "RX J3, TX J4 (getrennt)");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(w), limerfe_vhf_split ? 1 : 0);
+    my_combo_attach(GTK_GRID(limerfe_grid), w, 1, lrow, 1, 1);
+    g_signal_connect(w, "changed", G_CALLBACK(limerfe_vhf_split_cb), NULL);
+    lrow++;
+
+    lbl = gtk_label_new("PTT-Ausgang je Band (externe PA):");
+    gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(limerfe_grid), lbl, 0, lrow, 4, 1);
+    lrow++;
+
+    // Zwei Bandgruppen pro Zeile: Label+Combo links, Label+Combo rechts.
+    for (int g = 0; g < LIMERFE_PTT_GROUPS; g++) {
+      int col = (g % 2) * 2;
+      if (g > 0 && col == 0) { lrow++; }
+      lbl = gtk_label_new(limerfe_ptt_group_name(g));
+      gtk_widget_set_halign(lbl, GTK_ALIGN_END);
+      gtk_grid_attach(GTK_GRID(limerfe_grid), lbl, col, lrow, 1, 1);
+      w = gtk_combo_box_text_new();
+      gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "Aus");
+      gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "RELAY_2 (GPIO0)");
+      gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "RELAY_3 (GPIO1)");
+      gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), NULL, "RELAY_2 + 3");
+      gtk_combo_box_set_active(GTK_COMBO_BOX(w), limerfe_ptt_sel[g]);
+      my_combo_attach(GTK_GRID(limerfe_grid), w, col + 1, lrow, 1, 1);
+      g_signal_connect(w, "changed", G_CALLBACK(limerfe_ptt_sel_cb), GINT_TO_POINTER(g));
+    }
+    lrow++;
+  }
+#endif
   //
   // Populate "Calibration" container
   //
@@ -317,5 +479,8 @@ void pa_menu(GtkWidget *parent) {
   sub_menu = dialog;
   gtk_widget_show_all(dialog);
   gtk_widget_hide(watt_container);
+#ifdef LIMERFE
+  gtk_widget_hide(limerfe_container);
+#endif
 }
 

@@ -37,6 +37,7 @@
 #include "discovered.h"
 #include "ext.h"
 #include "filter.h"
+#include "limerfe.h"
 #include "main.h"
 #include "message.h"
 #include "mode.h"
@@ -45,6 +46,7 @@
 #include "soapy_protocol.h"
 #include "transmitter.h"
 #include "vfo.h"
+#include "channels.h"
 
 //
 // NOTE on streams and channels:
@@ -78,6 +80,68 @@ static int mic_sample_divisor = 1;
 
 static float *tx_output_buffer = NULL;
 static int tx_output_buffer_index;
+
+//
+// Pluto LO offset tuning (RX and TX): the LO is placed "offset" Hz above the wanted
+// frequency, and the baseband signal is shifted digitally by -offset (TX) or
+// +offset (RX). LO leakage then ends up offset Hz, and the image 2*offset Hz,
+// away from the carrier / from the centre of the RX spectrum.
+// The offset is not adjustable but derived from the sample rate: fs/4
+// (768 kHz --> 192 kHz, 1536 kHz --> 384 kHz).
+//
+static int soapy_lo_offset(void) {
+  if (!have_pluto) { return 0; }
+  return soapy_radio_sample_rate / 4;
+}
+
+typedef struct {
+  int off;          // offset currently set up (Hz)
+  int count;
+  double cos, sin, dcos, dsin;
+} OSC;
+
+//
+// Software removal of the LO / DC spike for the Pluto RX. The raw baseband is
+// high-passed BEFORE the frequency shift. Since the wanted signal sits at
+// -offset in the raw baseband, a notch of a few kHz around raw DC costs nothing
+// but a few kHz of display width at +offset. Three cascaded one-pole high-passes
+// (cutoff about 370 Hz at 768 kHz) also catch a spike that is not exactly at DC
+// (e.g. TX-LO leakage with a slightly different frequency).
+//
+#define DC_ALPHA 0.003
+#define DC_STAGES 3
+static double rx_dc_i[2][DC_STAGES];
+static double rx_dc_q[2][DC_STAGES];
+
+static OSC tx_osc = { 0, 0, 1.0, 0.0, 1.0, 0.0 };
+static OSC rx_osc[2] = { { 0, 0, 1.0, 0.0, 1.0, 0.0 }, { 0, 0, 1.0, 0.0, 1.0, 0.0 } };
+
+static void osc_setup(OSC *o, int off, double dir) {
+  // dir = +1: shift spectrum up by off, -1: shift down
+  o->off = off;
+  o->count = 0;
+  o->cos = 1.0;
+  o->sin = 0.0;
+  double dphi = dir * 2.0 * M_PI * (double) off / (double) soapy_radio_sample_rate;
+  o->dcos = cos(dphi);
+  o->dsin = sin(dphi);
+}
+
+// multiply (a,b) by the oscillator and advance it
+static inline void osc_mix(OSC *o, double a, double b, float *out) {
+  out[0] = (float) (a * o->cos - b * o->sin);
+  out[1] = (float) (a * o->sin + b * o->cos);
+  double c = o->cos * o->dcos - o->sin * o->dsin;
+  double s = o->cos * o->dsin + o->sin * o->dcos;
+  o->cos = c;
+  o->sin = s;
+  if (++o->count >= 1024) {
+    double n = 1.0 / sqrt(c * c + s * s);
+    o->cos *= n;
+    o->sin *= n;
+    o->count = 0;
+  }
+}
 
 //
 // the large "LIME" bandwidth refers to the bandwith BEFORE decimation
@@ -496,10 +560,51 @@ void soapy_protocol_init(void) {
     g_idle_add(fatal_error, "FATAL: Soapy Make Device Failed");
   }
   SoapySDRKwargs_clear(&args);
+#ifdef LIMERFE
+  if (have_limerfe) {
+    // Best-effort: a failed LimeRFE handshake clears have_limerfe and
+    // logs a message, but must not be fatal for the SDR itself.
+    limerfe_init();
+  }
+#endif
 }
 
-static void process_rx_buffer(RECEIVER *rx, const float *rxbuff, const int elements, const int micflag) {
+static void process_rx_buffer(RECEIVER *rx, float *rxbuff, const int elements, const int micflag) {
   double isample, qsample;
+  if (have_pluto && rx->id < 2) {
+    OSC *o = &rx_osc[rx->id];
+    double *dci = rx_dc_i[rx->id];
+    double *dcq = rx_dc_q[rx->id];
+    for (int i = 0; i < elements; i++) {
+      double xi = (double) rxbuff[i * 2];
+      double xq = (double) rxbuff[(i * 2) + 1];
+      for (int k = 0; k < DC_STAGES; k++) {
+        dci[k] += DC_ALPHA * (xi - dci[k]);
+        dcq[k] += DC_ALPHA * (xq - dcq[k]);
+        xi -= dci[k];
+        xq -= dcq[k];
+      }
+      rxbuff[i * 2] = (float) xi;
+      rxbuff[(i * 2) + 1] = (float) xq;
+    }
+    {
+      // diagnostics: print the estimated DC about every 2 seconds
+      static long dbg_count[2] = { 0, 0 };
+      dbg_count[rx->id] += elements;
+      if (dbg_count[rx->id] >= 2L * soapy_radio_sample_rate) {
+        dbg_count[rx->id] = 0;
+        t_print("%s: RX%d DC estimate I=%.6f Q=%.6f (removed), fs=%d offset=%d\n",
+                __func__, rx->id + 1, dci[0], dcq[0], soapy_radio_sample_rate, soapy_lo_offset());
+      }
+    }
+    int off = soapy_lo_offset();
+    if (off != o->off) { osc_setup(o, off, +1.0); }
+    if (o->off != 0) {
+      for (int i = 0; i < elements; i++) {
+        osc_mix(o, (double) rxbuff[i * 2], (double) rxbuff[(i * 2) + 1], &rxbuff[i * 2]);
+      }
+    }
+  }
   //
   // The WDSP engine in this program works with CF64 (2 * double) format. Ideally, conversion
   // from the (radio specific) native format to CF64 would be one in the radio's SoapySDR
@@ -678,6 +783,13 @@ void soapy_protocol_iq_samples(const double isample, const double qsample) {
       tx_output_buffer[(tx_output_buffer_index * 2)] = (float) isample;
       tx_output_buffer[(tx_output_buffer_index * 2) + 1] = (float) qsample;
     }
+    if (have_pluto && !have_lime && tx_osc.off != soapy_lo_offset()) {
+      osc_setup(&tx_osc, soapy_lo_offset(), -1.0);
+    }
+    if (tx_osc.off != 0) {
+      float *p = &tx_output_buffer[tx_output_buffer_index * 2];
+      osc_mix(&tx_osc, (double) p[0], (double) p[1], p);
+    }
     tx_output_buffer_index++;
     if (tx_output_buffer_index >= max_tx_samples) {
       const void *tx_buffs[] = {tx_output_buffer};
@@ -697,6 +809,10 @@ void soapy_protocol_set_rx_frequency(const int id) {
   if (!soapy_device) { return; }
   int rc;
   long long f = calibrated_frequency(vfo[id].frequency - vfo[id].lo);
+  if (!have_lime && have_pluto && id < 2) {
+    int off = soapy_lo_offset();
+    f += off;     // oscillator is (re)configured in the RX thread
+  }
   if (have_lime) {
     //
     // LIME is *very* special:
@@ -793,7 +909,9 @@ void soapy_protocol_set_tx_frequency(void) {
     if (vfo[v].xit_enabled) {
       f += vfo[v].xit;
     }
+    f += chan_tx_offset();     // auto offset for FM repeaters (0 if off)
     f = calibrated_frequency(f - vfo[v].lo);
+    int tx_off = have_lime ? 0 : soapy_lo_offset();
     if (have_lime) {
       //
       // LIME is *very* special:
@@ -824,7 +942,8 @@ void soapy_protocol_set_tx_frequency(void) {
       //
       // if not LIME, we simply use setFrequency instead of setFrequencyComponent
       //
-      rc = SoapySDRDevice_setFrequency(soapy_device, SOAPY_SDR_TX, 0, (double) f, NULL);
+      // Pluto with LO offset: LO = f + offset, digital shift by -offset
+      rc = SoapySDRDevice_setFrequency(soapy_device, SOAPY_SDR_TX, 0, (double) (f + tx_off), NULL);
       if (rc != 0) {
         t_print("%s: TX: %s\n", __func__, SoapySDR_errToStr(rc));
       }
@@ -998,6 +1117,12 @@ void soapy_protocol_rxtx(const TRANSMITTER *tx) {
     usleep(30000);
     soapy_protocol_set_tx_antenna(tx->antenna);
   }
+#ifdef LIMERFE
+  if (have_limerfe) {
+    // Switch the LimeRFE front end to TX *before* real drive is applied.
+    limerfe_set_ptt(1);
+  }
+#endif
   soapy_protocol_set_tx_gain(tx->drive);
   soapy_protocol_set_tx_frequency();
 }
@@ -1034,6 +1159,12 @@ void soapy_protocol_txrx(void) {
       soapy_protocol_rx_unattenuate(id);
     }
   }
+#ifdef LIMERFE
+  if (have_limerfe) {
+    // Drop the LimeRFE back to RX now that TX drive is being removed.
+    limerfe_set_ptt(0);
+  }
+#endif
   // LIME? should we use drive_min or zero?
   soapy_protocol_set_tx_gain(drive_min);
   for (int id = 0; id < RECEIVERS; id++) {

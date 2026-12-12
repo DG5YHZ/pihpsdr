@@ -57,6 +57,9 @@
 #include "pa_menu.h"
 #include "profile_menu.h"
 #include "ps_menu.h"
+#ifdef RADE
+#include "rade_menu.h"
+#endif
 #include "radio_menu.h"
 #include "radio.h"
 #include "rigctl_menu.h"
@@ -65,6 +68,7 @@
 #include "screen_menu.h"
 #include "sliders_menu.h"
 #include "store_menu.h"
+#include "channels.h"
 #include "switch_menu.h"
 #include "theme_menu.h"
 #include "toolbar_menu.h"
@@ -363,6 +367,12 @@ static gboolean store_cb (GtkWidget *widget, GdkEventButton *event, gpointer dat
   return TRUE;
 }
 
+// cppcheck-suppress constParameterCallback
+static gboolean channels_cb (GtkWidget *widget, GdkEventButton *event, gpointer data) {
+  start_channels_menu();
+  return TRUE;
+}
+
 void start_noise_menu(void) {
   int old_menu = active_menu;
   cleanup();
@@ -444,6 +454,32 @@ void start_store_menu(void) {
     active_menu = STORE_MENU;
   }
 }
+
+void start_channels_menu(void) {
+  int old_menu = active_menu;
+  cleanup();
+  if (old_menu != CHANNELS_MENU) {
+    channels_menu(top_window);
+    active_menu = CHANNELS_MENU;
+  }
+}
+
+#ifdef RADE
+void start_rade_menu(void) {
+  int old_menu = active_menu;
+  cleanup();
+  if (old_menu != RADE_MENU) {
+    rade_menu(top_window);
+    active_menu = RADE_MENU;
+  }
+}
+
+// cppcheck-suppress constParameterCallback
+static gboolean rade_cb (GtkWidget *widget, GdkEventButton *event, gpointer data) {
+  start_rade_menu();
+  return TRUE;
+}
+#endif
 
 void start_tx_menu(void) {
   cleanup();
@@ -656,6 +692,11 @@ void new_menu(void) {
     btn = gtk_button_new_with_label("MEM");
     g_signal_connect (btn, "button-press-event", G_CALLBACK(store_cb), NULL);
     gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);
+    row++;
+    //
+    btn = gtk_button_new_with_label("Channels");
+    g_signal_connect (btn, "button-press-event", G_CALLBACK(channels_cb), NULL);
+    gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);
     row = 2;
     col++;
     //
@@ -681,6 +722,13 @@ void new_menu(void) {
     g_signal_connect (btn, "button-press-event", G_CALLBACK(agc_cb), NULL);
     gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);
     row++;
+#ifdef RADE
+    //
+    btn = gtk_button_new_with_label("RADE");
+    g_signal_connect (btn, "button-press-event", G_CALLBACK(rade_cb), NULL);
+    gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);
+    row++;
+#endif
     if (RECEIVERS == 2 && n_adc > 1) {
       btn = gtk_button_new_with_label("DIV");
       g_signal_connect (btn, "button-press-event", G_CALLBACK(diversity_cb), NULL);
@@ -698,7 +746,11 @@ void new_menu(void) {
       gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);
       row++;
       //
-      if (protocol == ORIGINAL_PROTOCOL || protocol == NEW_PROTOCOL) {
+      if (protocol == ORIGINAL_PROTOCOL || protocol == NEW_PROTOCOL
+#ifdef LIMERFE
+          || protocol == SOAPYSDR_PROTOCOL
+#endif
+         ) {
         btn = gtk_button_new_with_label("PA");
         g_signal_connect (btn, "button-press-event", G_CALLBACK(pa_cb), NULL);
         gtk_grid_attach(GTK_GRID(grid), btn, col, row, 1, 1);

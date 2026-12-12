@@ -42,6 +42,9 @@
 #include "profiles.h"
 #include "property.h"
 #include "radio.h"
+#ifdef RADE
+#include "rade_rx.h"
+#endif
 #include "receiver.h"
 #include "rx_panadapter.h"
 #include "sliders.h"
@@ -280,6 +283,7 @@ void rx_save_state(const RECEIVER *rx) {
   // Now save everything that  is local to the client
   //
   SetPropI1("receiver.%d.audio_channel", rx->id,                rx->audio_channel);
+  SetPropI1("receiver.%d.rade_mode", rx->id,                    rx->rade_mode);
   SetPropI1("receiver.%d.local_audio", rx->id,                  rx->local_audio);
   SetPropS1("receiver.%d.audio_name", rx->id,                   rx->audio_name);
   SetPropI1("receiver.%d.mute_when_not_active", rx->id,         rx->mute_when_not_active);
@@ -388,6 +392,7 @@ void rx_restore_state(RECEIVER *rx) {
   // First restore data that is "local" to the client
   //
   GetPropI1("receiver.%d.audio_channel", rx->id,                rx->audio_channel);
+  GetPropI1("receiver.%d.rade_mode", rx->id,                    rx->rade_mode);
   GetPropI1("receiver.%d.local_audio", rx->id,                  rx->local_audio);
   GetPropS1("receiver.%d.audio_name", rx->id,                   rx->audio_name);
   GetPropI1("receiver.%d.mute_when_not_active", rx->id,         rx->mute_when_not_active);
@@ -862,6 +867,8 @@ RECEIVER *rx_create_receiver(int id, int width, int height) {
   snprintf(rx->audio_name, sizeof(rx->audio_name), "NO AUDIO");
   rx->mute_when_not_active = 0;
   rx->audio_channel = STEREO;
+  rx->rade_mode = 0;
+  rx->rade_prev = 0;
   rx->squelch_enable = 0;
   rx->squelch = 0;
   rx->binaural = 0;
@@ -899,6 +906,7 @@ RECEIVER *rx_create_receiver(int id, int width, int height) {
   // Overwrite all these values with data from the props file
   //
   rx_restore_state(rx);
+  if (rx->rade_mode < 0 || rx->rade_mode > 2) { rx->rade_mode = 0; }
   //
   // Guard against "old" entries
   //
@@ -1115,6 +1123,52 @@ void rx_vfo_changed(RECEIVER *rx) {
 //
 //////////////////////////////////////////////////////////////////////////////////////
 
+//////////////////////////////////////////////////////////////////////////////////////
+//
+// RADE (FreeDV) receive: the decoder (rade_rx.c) serves one receiver at a time.
+// It replaces the audio of a receiver running in DIGU/DIGL by decoded speech.
+//
+//////////////////////////////////////////////////////////////////////////////////////
+
+#ifdef RADE
+#define RADE_MAXSAMP 4096
+static int rade_owner = -1;
+#endif
+
+int rx_set_rade(RECEIVER *rx, int mode, char *err, int errlen) {
+  if (err != NULL && errlen > 0) { err[0] = 0; }
+#ifdef RADE
+  if (mode < 0 || mode > 2) { mode = 0; }
+  if (mode != 0) {
+    //
+    // only one receiver at a time can use RADE
+    //
+    for (int id = 0; id < RECEIVERS; id++) {
+      if (receiver[id] != NULL && receiver[id] != rx) { receiver[id]->rade_mode = 0; }
+    }
+  }
+  if (rade_rx_is_active()) { rade_rx_close(); }
+  rade_owner = -1;
+  rx->rade_prev = 0;
+  if (mode == 0) {
+    rx->rade_mode = 0;
+    return 0;
+  }
+  if (rade_rx_open(mode, NULL, err, errlen) != 0) {
+    t_print("%s: RADE V%d could not be started: %s\n", __func__, mode, (err != NULL) ? err : "");
+    rx->rade_mode = 0;
+    return -1;
+  }
+  rx->rade_mode = mode;
+  rade_owner = rx->id;
+  return 0;
+#else
+  rx->rade_mode = 0;
+  if (err != NULL && errlen > 0) { snprintf(err, errlen, "RADE not compiled in (make RADE=ON)"); }
+  return -1;
+#endif
+}
+
 static void rx_process_buffer(RECEIVER *rx) {
   ASSERT_SERVER();
   //
@@ -1156,6 +1210,41 @@ static void rx_process_buffer(RECEIVER *rx) {
   }
   lvl = 0.9 * lvl + (0.1 * sum) / rx->output_samples;
   t_print("RX lvl: %5.1f\n", 10.0 * log10(lvl));
+#endif
+#ifdef RADE
+  //
+  // RADE (FreeDV) decoder: for a receiver in DIGU/DIGL the audio (which is a
+  // RADE modem signal) is replaced by decoded speech. The WDSP output has
+  // already been multiplied with the AF gain; the decoder gets the audio
+  // without this factor, and the speech is multiplied with it again.
+  // A copy of the original audio is kept for TCI.
+  //
+  double rade_raw[2 * RADE_MAXSAMP];
+  int rade_on = 0;
+  if (rx->rade_mode != 0 && rx->output_samples <= RADE_MAXSAMP) {
+    int rmode = vfo[rx->id].mode;
+    if (rmode == modeDIGU || rmode == modeDIGL) {
+      if (!rade_rx_is_active() || rade_owner != rx->id) {
+        char rerr[128];
+        if (rx_set_rade(rx, rx->rade_mode, rerr, sizeof(rerr)) != 0) {
+          t_print("%s: RADE disabled: %s\n", __func__, rerr);
+        }
+      }
+      if (rx->rade_mode != 0 && rade_rx_is_active() && rade_owner == rx->id) {
+        double amp = 1.0;
+        if (rx->volume <= -39.5) {
+          amp = 0.0;
+        } else if (rx->volume < 0.0) {
+          amp = pow(10.0, 0.05 * rx->volume);
+        }
+        if (!rx->rade_prev) { rade_rx_flush(); }
+        memcpy(rade_raw, rx->audio_output_buffer, sizeof(double) * 2 * rx->output_samples);
+        rade_on = rade_rx_process(rx->audio_output_buffer, rx->output_samples,
+                                  (amp > 0.0) ? 1.0 / amp : 0.0, amp);
+      }
+    }
+  }
+  rx->rade_prev = rade_on;
 #endif
   for (int i = 0; i < rx->output_samples; i++) {
     double left_sample = rx->audio_output_buffer[i * 2];
@@ -1202,6 +1291,11 @@ static void rx_process_buffer(RECEIVER *rx) {
     // programs, we ship out before applying mute_rx or STEREO effects.
     //
     if (tci_audio_rx_active[rx->id]) {
+#ifdef RADE
+      if (rade_on) {
+        tci_audio_rx_sample(rx->id, tciscale * rade_raw[2 * i], tciscale * rade_raw[2 * i + 1]);
+      } else
+#endif
       tci_audio_rx_sample(rx->id, tciscale * left_sample, tciscale * right_sample);
     }
 #endif

@@ -50,6 +50,9 @@
 #ifdef MIDI
   #include "midi.h"
 #endif
+#ifdef LIMERFE
+  #include "limerfe.h"
+#endif
 #include "mode.h"
 #include "mox_button.h"
 #include "new_menu.h"
@@ -58,6 +61,10 @@
 #include "profiles.h"
 #include "property.h"
 #include "radio.h"
+#ifdef RADE
+#include "rade_tx.h"
+#include "fdv_reporter_ui.h"
+#endif
 #include "receiver.h"
 #include "rigctl.h"
 #include "rx_panadapter.h"
@@ -78,6 +85,7 @@
 #endif
 #include "store.h"
 #include "vfo.h"
+#include "channels.h"
 #include "waterfall.h"
 
 #define min(x,y) (x<y?x:y)
@@ -1557,6 +1565,9 @@ void radio_start_radio(void) {
   radio_restore_state();
   radio_change_region(region);
   radio_create_visual();
+#ifdef RADE
+  reporter_ui_start();
+#endif
   radio_reconfigure_screen();
 #ifdef GPIO
   gpio_set_orion_options();
@@ -1825,6 +1836,59 @@ void radio_change_sample_rate(int rate) {
   }
 }
 
+#ifdef RADE
+//
+// RADE: when PTT is released, stay in TX until the last modem frame and the
+// end-of-over frame have been sent.
+//
+static guint rade_tail_id = 0;
+static int   rade_tail_ticks = 0;
+static int   rade_tail_bypass = 0;
+
+static void rade_tail_cancel(void) {
+  if (rade_tail_id != 0) {
+    g_source_remove(rade_tail_id);
+    rade_tail_id = 0;
+  }
+}
+
+static gboolean rade_tail_cb(gpointer data) {
+  // give up after 1.5 seconds, in case no TX audio samples arrive
+  if (!rade_tx_drained() && ++rade_tail_ticks < 75) { return G_SOURCE_CONTINUE; }
+
+  rade_tail_id = 0;
+  rade_tail_bypass = 1;
+  radio_set_mox(0);
+  rade_tail_bypass = 0;
+  return G_SOURCE_REMOVE;
+}
+
+// returns 1 if the TX->RX transition has to wait
+static int rade_tail(int state) {
+  if (state) {
+    if (rade_tail_id != 0) {          // PTT pressed again: start a new over
+      rade_tail_cancel();
+      tx_rade_stop(transmitter);
+      tx_rade_start(transmitter);
+    }
+
+    return 0;
+  }
+
+  if (rade_tail_id != 0) { return 1; }
+
+  if (rade_tail_bypass || !tx_rade_is_on() || !radio_is_transmitting() ||
+      transmitter->tune || transmitter->twotone || transmitter->txnoise) {
+    return 0;
+  }
+
+  rade_tx_finish();
+  rade_tail_ticks = 0;
+  rade_tail_id = g_timeout_add(20, rade_tail_cb, NULL);
+  return 1;
+}
+#endif
+
 static void rxtx(int state) {
   //
   // My measurements on the timing within rxtx indicates that
@@ -1880,6 +1944,9 @@ static void rxtx(int state) {
       if (rx_feedback) { rx_feedback->samples = 0; }
       if (tx_feedback) { tx_feedback->samples = 0; }
       alex_forward_max = 0;
+#ifdef RADE
+      tx_rade_start(transmitter);
+#endif
     }
     if (!duplex) {
       for (int i = 0; i < receivers; i++) {
@@ -1964,6 +2031,10 @@ static void rxtx(int state) {
         tx_ps_mox(transmitter, 0);
       }
       tx_off(transmitter);
+#ifdef RADE
+      rade_tail_cancel();
+      tx_rade_stop(transmitter);
+#endif
       tx_set_displaying(transmitter);
       if (protocol == SOAPYSDR_PROTOCOL) {
 #ifdef SOAPYSDR
@@ -2135,6 +2206,9 @@ void radio_set_mox(int state) {
     send_mox(cl_sock_tcp, state);
     return;
   }
+#ifdef RADE
+  if (transmitter != NULL && rade_tail(state)) { return; }
+#endif
   //
   // MOX change can be unsolicited.
   //
@@ -3013,6 +3087,15 @@ void radio_apply_band_settings(int flag, int id) {
       radio_set_agc_gain(id, rxband->AGCgain);
     }
   }
+#ifdef LIMERFE
+  if (have_limerfe && protocol == SOAPYSDR_PROTOCOL) {
+    // Band-dependent LimeRFE channel/port selection. Deliberately kept
+    // outside the ORIGINAL/NEW_PROTOCOL branch above since LimeRFE is
+    // paired with SoapySDR-driven radios (e.g. an ADALM-Pluto), not
+    // with genuine HPSDR boards that already have ALEX/CHARLY25.
+    limerfe_set_band(vfo[id].band);
+  }
+#endif
   schedule_high_priority();         // possibly update RX/TX antennas, OC settings, ...
   schedule_receive_specific();      // possibly update dither
   schedule_general();               // possibly update PA disable
@@ -3133,6 +3216,19 @@ static void radio_restore_state(void) {
   GetPropI0("radio.server_duckdns",                          server_duckdns);
   GetPropS0("radio.duckdns_host",                            duckdns_host);
   GetPropS0("radio.duckdns_token",                           duckdns_token);
+#ifdef RADE
+  GetPropS0("radio.rade_callsign",                           rade_callsign);
+  GetPropI0("radio.reporter_enabled",                        reporter_enabled);
+  GetPropS0("radio.reporter_call",                           reporter_call);
+  GetPropS0("radio.reporter_grid",                           reporter_grid);
+  GetPropS0("radio.reporter_msg",                            reporter_msg);
+  GetPropS0("radio.reporter_host",                           reporter_host);
+  GetPropI0("radio.reporter_accept_qsy",                           reporter_accept_qsy);
+  GetPropI0("radio.reporter_f_band",                               reporter_f_band);
+  GetPropI0("radio.reporter_f_recent",                             reporter_f_recent);
+  GetPropI0("radio.reporter_f_dist",                               reporter_f_dist);
+  GetPropI0("radio.reporter_f_mode",                               reporter_f_mode);
+#endif
   GetPropI0("radio.server_port_fwd",                         server_port_fwd);
 #ifdef TCI
   GetPropI0("tci_enable",                                    tci_enable);
@@ -3189,9 +3285,29 @@ static void radio_restore_state(void) {
     GetPropI0("hl2_ah4_atu",                                 hl2_ah4_atu);
     GetPropI0("anan10E",                                     anan10E);
     GetPropI0("tx_out_of_band",                              tx_out_of_band_allowed);
+    GetPropI0("auto_ablage",                                 auto_ablage);
+    GetPropI0("chan_mode",                                   chan_mode);
+    GetPropI0("chan_last",                                   chan_last_freq);
     GetPropI0("filter_board",                                filter_board);
     GetPropI0("pa_enabled",                                  pa_enabled);
     GetPropI0("pa_power",                                    pa_power);
+#ifdef LIMERFE
+    GetPropI0("limerfe.enabled",                             have_limerfe);
+    GetPropS0("limerfe.serial",                               limerfe_serial);
+    GetPropI0("limerfe.hf_rx_port",                          limerfe_hf_rx_port);
+    GetPropI0("limerfe.vhf_split",                           limerfe_vhf_split);
+    {
+      // Migration: der alte globale Schluessel limerfe.ptt_gpio (10 = GPIO0, 11 = GPIO1)
+      // wird als Vorgabe fuer alle Bandgruppen uebernommen.
+      int old_gpio = 0;
+      GetPropI0("limerfe.ptt_gpio", old_gpio);
+      int def_sel = (old_gpio == 10) ? 1 : (old_gpio == 11) ? 2 : 0;
+      for (int g = 0; g < LIMERFE_PTT_GROUPS; g++) {
+        limerfe_ptt_sel[g] = def_sel;
+        GetPropI1("limerfe.ptt_sel[%d]", g, limerfe_ptt_sel[g]);
+      }
+    }
+#endif
     GetPropI0("cw_keyer_sidetone_frequency",                 cw_keyer_sidetone_frequency);
     GetPropI0("OCtune",                                      OCtune);
     GetPropI0("OCfull_tune_time",                            OCfull_tune_time);
@@ -3364,6 +3480,19 @@ void radio_save_state(void) {
   SetPropI0("radio.server_port_fwd",                         server_port_fwd);
   SetPropS0("radio.duckdns_host",                            duckdns_host);
   SetPropS0("radio.duckdns_token",                           duckdns_token);
+#ifdef RADE
+  SetPropS0("radio.rade_callsign",                           rade_callsign);
+  SetPropI0("radio.reporter_enabled",                        reporter_enabled);
+  SetPropS0("radio.reporter_call",                           reporter_call);
+  SetPropS0("radio.reporter_grid",                           reporter_grid);
+  SetPropS0("radio.reporter_msg",                            reporter_msg);
+  SetPropS0("radio.reporter_host",                           reporter_host);
+  SetPropI0("radio.reporter_accept_qsy",                           reporter_accept_qsy);
+  SetPropI0("radio.reporter_f_band",                               reporter_f_band);
+  SetPropI0("radio.reporter_f_recent",                             reporter_f_recent);
+  SetPropI0("radio.reporter_f_dist",                               reporter_f_dist);
+  SetPropI0("radio.reporter_f_mode",                               reporter_f_mode);
+#endif
 #ifdef TCI
   SetPropI0("tci_enable",                                    tci_enable);
   SetPropI0("tci_port",                                      tci_port);
@@ -3415,9 +3544,21 @@ void radio_save_state(void) {
     SetPropI0("hl2_ah4_atu",                                 hl2_ah4_atu);
     SetPropI0("anan10E",                                     anan10E);
     SetPropI0("tx_out_of_band",                              tx_out_of_band_allowed);
+    SetPropI0("auto_ablage",                                 auto_ablage);
+    SetPropI0("chan_mode",                                   chan_mode);
+    SetPropI0("chan_last",                                   chan_last_freq);
     SetPropI0("filter_board",                                filter_board);
     SetPropI0("pa_enabled",                                  pa_enabled);
     SetPropI0("pa_power",                                    pa_power);
+#ifdef LIMERFE
+    SetPropI0("limerfe.enabled",                             have_limerfe);
+    SetPropS0("limerfe.serial",                               limerfe_serial);
+    SetPropI0("limerfe.hf_rx_port",                          limerfe_hf_rx_port);
+    SetPropI0("limerfe.vhf_split",                           limerfe_vhf_split);
+    for (int g = 0; g < LIMERFE_PTT_GROUPS; g++) {
+      SetPropI1("limerfe.ptt_sel[%d]", g, limerfe_ptt_sel[g]);
+    }
+#endif
     SetPropI0("cw_keyer_sidetone_frequency",                 cw_keyer_sidetone_frequency);
     SetPropI0("OCtune",                                      OCtune);
     SetPropI0("OCfull_tune_time",                            OCfull_tune_time);
@@ -3742,7 +3883,13 @@ int radio_server_protocol_stop(gpointer data) {
 
 void radio_protocol_stop(void) {
   if (!radio_protocol_running) { return; }
+#ifdef RADE
+  rade_tail_bypass = 1;               // no RADE tail when shutting down
+#endif
   radio_set_mox(0);
+#ifdef RADE
+  rade_tail_bypass = 0;
+#endif
   usleep(100000);
   switch (protocol) {
   case ORIGINAL_PROTOCOL:

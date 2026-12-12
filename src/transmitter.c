@@ -42,6 +42,9 @@
 #include "property.h"
 #include "ps_menu.h"
 #include "radio.h"
+#ifdef RADE
+#include "rade_tx.h"
+#endif
 #include "receiver.h"
 #include "sintab.h"
 #include "sliders.h"
@@ -103,6 +106,11 @@ double vox_hang = 250.0;      // Hang time (in msec)
 double vox_max1 = 0;          // Max amplitude in current bucket
 double vox_max2 = 0;          // Max amplidude in previous bucket
 double vox_delay = 0.075;     // Length of VOX delay (seconds)
+
+#ifdef RADE
+static int    rade_tx_on = 0;       // TX audio is replaced by the RADE modem signal
+static double rade_mic_gain = 1.0;  // mic gain, applied to the speech
+#endif
 
 static gboolean close_cb(void) {
   // there is nothing to clean up
@@ -1849,7 +1857,13 @@ void tx_add_mic_sample(TRANSMITTER *tx, double mic_sample) {
       }
     }
   }
-  tx->mic_input_buffer[tx->samples * 2] = mic_sample;
+  double tx_input = mic_sample;
+#ifdef RADE
+  if (rade_tx_on && !tx->tune && !tx->twotone && !tx->txnoise) {
+    tx_input = rade_tx_sample(mic_sample * rade_mic_gain);
+  }
+#endif
+  tx->mic_input_buffer[tx->samples * 2] = tx_input;
   tx->mic_input_buffer[(tx->samples * 2) + 1] = 0.0;
   //
   //  CW events are obtained from a ring buffer. The variable
@@ -2688,6 +2702,12 @@ void tx_set_mic_gain(const TRANSMITTER *tx) {
   int txmode = vfo_get_tx_mode();
   RXTXprofile[txmode].tx.mic_gain = tx->mic_gain;
   profiles_copy_rxtxprofile(txmode);
+#ifdef RADE
+  if (rade_tx_on) {
+    rade_mic_gain = pow(10.0, tx->mic_gain * 0.05);
+    return;
+  }
+#endif
   SetTXAPanelGain1(tx->id, pow(10.0, tx->mic_gain * 0.05));
 }
 
@@ -2791,3 +2811,62 @@ void tx_set_signal(TRANSMITTER *tx, int tune, int txnoise, int twotone) {
     g_idle_add(ext_radio_set_mox, GINT_TO_POINTER(0));
   }
 }
+
+#ifdef RADE
+//
+// RADE (FreeDV) transmit. Active if a RADE version is selected in the RADE
+// menu and the TX mode is DIGU or DIGL.
+//
+static int tx_rade_version(void) {
+  int mode = vfo_get_tx_mode();
+
+  if (mode != modeDIGU && mode != modeDIGL) { return 0; }
+
+  for (int i = 0; i < receivers; i++) {
+    if (receiver[i]->rade_mode != 0) { return receiver[i]->rade_mode; }
+  }
+
+  return 0;
+}
+
+void tx_rade_start(TRANSMITTER *tx) {
+  ASSERT_SERVER();
+  int version = tx_rade_version();
+
+  if (version == 0) { return; }
+
+  char err[160] = "";
+
+  //
+  // If the encoder cannot be started, rade_tx_sample() returns silence.
+  // This is intended: do not transmit plain speech in DIGU/DIGL.
+  //
+  if (rade_tx_start(version, err, sizeof(err)) != 0) {
+    t_print("%s: RADE V%d TX could not be started: %s\n", __func__, version, err);
+  }
+
+  rade_mic_gain = pow(10.0, tx->mic_gain * 0.05);
+  rade_tx_on = 1;
+  //
+  // The modem signal must pass the TX chain unprocessed
+  //
+  tx_xmit_captured_data_start(tx);
+  SetTXAPHROTRun(tx->id, 0);
+}
+
+void tx_rade_stop(TRANSMITTER *tx) {
+  ASSERT_SERVER();
+
+  if (!rade_tx_on) { return; }
+
+  rade_tx_on = 0;
+  rade_tx_stop();
+  tx_xmit_captured_data_end(tx);
+  SetTXAPHROTRun(tx->id, tx->phrot_enable);
+  SetDEXPRun(0, tx->dexp);
+}
+
+int tx_rade_is_on(void) {
+  return rade_tx_on;
+}
+#endif

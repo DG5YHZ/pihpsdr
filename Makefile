@@ -38,8 +38,10 @@ GPIO=ON
 MIDI=ON
 USBOZY=OFF
 SOAPYSDR=OFF
+LIMERFE=OFF
 PORTFORWARD=ON
 TCI=ON
+RADE=OFF
 ifeq ($(MACOS), YES)
 AUDIO=PORTAUDIO
 endif
@@ -55,7 +57,11 @@ endif
 # MIDI         | If ON, compile with MIDI support (needs support from operating system)
 # USBOZY       | If ON, piHPSDR can talk to legacy USB OZY radios (needs  libusb-1.0)
 # SOAPYSDR     | If ON, piHPSDR can talk to radios via SoapySDR library
+# LIMERFE      | If ON, piHPSDR can drive a LimeRFE front end (serial control,
+#              | no external library needed) - EXPERIMENTAL, requires SOAPYSDR=ON
 # TCI          | If ON, activate TCI server (needs libwebsockets)
+# RADE         | If ON, decode RADE (FreeDV V1/V2) in DIGU/DIGL; needs the rade_c build
+#              | (librade.so, librade_speech.so) at run time, see rade_rx.c
 # AUDIO        | Select audio module (ALSA, PULSE, PORTAUDO, PIPEWIRE)
 #
 # If you want to use a non-default compile time option, write them
@@ -210,6 +216,24 @@ src/soapy_protocol.o
 endif
 CPP_DEFINES += -DSOAPYSDR
 CPP_SOURCES += src/soapy_discovery.c src/soapy_protocol.c
+
+##############################################################################
+#
+# LIMERFE: serial control of a Lime Microsystems LimeRFE front end.
+# This is a from-scratch, dependency-free re-implementation of the
+# (documented, Apache-2.0) LimeRFE serial protocol - no LimeSuite or
+# SoapySDR headers/libraries are needed for this part, just termios.
+# It only makes sense together with SOAPYSDR=ON.
+#
+##############################################################################
+
+ifeq ($(LIMERFE),ON)
+LIMERFE_OPTIONS=-D LIMERFE
+LIMERFE_OBJS= \
+src/limerfe.o
+endif
+CPP_DEFINES += -DLIMERFE
+CPP_SOURCES += src/limerfe.c
 ifeq ($(MACOS), YES)
 CPP_INCLUDE +=`$(PKG_CONFIG) --cflags soapysdr`
 endif
@@ -345,6 +369,19 @@ endif
 
 ##############################################################################
 #
+# RADE (FreeDV) receive. The rade_c libraries are loaded with dlopen at run
+# time, nothing of rade_c is needed at build time except -ldl.
+#
+##############################################################################
+ifeq ($(RADE), ON)
+RADE_OPTIONS=-DRADE
+RADE_OBJS=src/rade_rx.o src/rade_tx.o src/rade_menu.o src/fdv_reporter.o src/fdv_reporter_ui.o
+RADE_LIBS=-ldl
+CPP_DEFINES += -DRADE
+endif
+
+##############################################################################
+#
 # End of "libraries for optional features" section
 # Add pkg-config support for external libraries we depend on.
 #
@@ -400,13 +437,13 @@ endif
 ##############################################################################
 
 OPTIONS=$(MIDI_OPTIONS) $(USBOZY_OPTIONS) \
-	$(GPIO_OPTIONS) $(SOAPYSDR_OPTIONS) \
+	$(GPIO_OPTIONS) $(SOAPYSDR_OPTIONS) $(LIMERFE_OPTIONS) \
 	$(ANDROMEDA_OPTIONS) \
 	$(STEMLAB_OPTIONS) \
 	$(SERVER_OPTIONS) \
 	$(TTS_OPTIONS) \
 	$(AUDIO_OPTIONS) \
-    $(TCI_OPTIONS) \
+    $(TCI_OPTIONS) $(RADE_OPTIONS) \
 	$(OPUS_OPTIONS) \
 	$(ZLIB_OPTIONS) \
 	$(DXCLUSTER_OPTIONS) \
@@ -434,7 +471,7 @@ COMPILE=$(CC) $(CFLAGS) $(OPTIONS) $(INCLUDES)
 
 LIBS=	$(LDFLAGS) $(AUDIO_LIBS) $(USBOZY_LIBS) $(GTK_LIBS) $(GPIO_LIBS) \
 	$(SOAPYSDR_LIBS) $(STEMLAB_LIBS) $(MIDI_LIBS) $(TTS_LIBS) $(OPUS_LIBS) \
-	$(ZLIB_LIBS) $(DXCLUSTER_LIBS) $(CURL_LIBS) $(PNP_LIBS) $(TCI_LIBS) \
+	$(ZLIB_LIBS) $(DXCLUSTER_LIBS) $(CURL_LIBS) $(PNP_LIBS) $(TCI_LIBS) $(RADE_LIBS) \
 	$(OPENSSL_LIBS) $(WDSP_LIBS) -lm $(SYS_LIBS)
 
 ##############################################################################
@@ -530,6 +567,8 @@ src/sliders.c \
 src/sliders_menu.h \
 src/startup.c \
 src/stemlab_discovery.c \
+src/channels.c \
+src/channels_menu.c \
 src/store.c \
 src/store_menu.c \
 src/switch_menu.c \
@@ -634,6 +673,8 @@ src/sliders.o \
 src/sliders_menu.o \
 src/startup.o \
 src/stemlab_discovery.o \
+src/channels.o \
+src/channels_menu.o \
 src/store.o \
 src/store_menu.o \
 src/switch_menu.o \
@@ -659,13 +700,13 @@ src/waterfall.o
 #
 ##############################################################################
 
-$(PROGRAM):  $(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS) $(SOAPYSDR_OBJS) \
-		$(MIDI_OBJS) $(STEMLAB_OBJS) $(TTS_OBJS) $(TCI_OBJS)
+$(PROGRAM):  $(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS) $(SOAPYSDR_OBJS) $(LIMERFE_OBJS) \
+		$(MIDI_OBJS) $(STEMLAB_OBJS) $(TTS_OBJS) $(TCI_OBJS) $(RADE_OBJS)
 	$(COMPILE) -c -o src/version.o src/version.c
 	@+make -C libspecbleach
 	@+make -C wdsp
-	$(LINK) -o $(PROGRAM) $(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS) $(SOAPYSDR_OBJS) \
-		$(MIDI_OBJS) $(STEMLAB_OBJS) $(TTS_OBJS) $(TCI_OBJS) \
+	$(LINK) -o $(PROGRAM) $(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS) $(SOAPYSDR_OBJS) $(LIMERFE_OBJS) \
+		$(MIDI_OBJS) $(STEMLAB_OBJS) $(TTS_OBJS) $(TCI_OBJS) $(RADE_OBJS) \
 		$(LIBS)
 
 ##############################################################################
@@ -776,7 +817,7 @@ bootloader:	src/bootloader.c
 DEPEND:
 	rm -f DEPEND
 	touch DEPEND
-	export LC_ALL=C && makedepend -DMIDI -DUSBOZY -DSOAPYSDR -DGPIO \
+	export LC_ALL=C && makedepend -DMIDI -DUSBOZY -DSOAPYSDR -DLIMERFE -DGPIO \
 		-DPULSEAUDIO  -DPORTAUDIO -DALSA -DPORTFORWARD -DTCI -D__APPLE__ -D__linux__ \
 		-f DEPEND -I./src src/*.c src/*.h
 	echo "src/MacTTS.o: src/message.h" >> DEPEND
@@ -798,12 +839,12 @@ DEPEND:
 #############################################################################
 
 .PHONY: app
-app:	$(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS)  $(SOAPYSDR_OBJS) $(TCI_OBJS) \
+app:	$(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS)  $(SOAPYSDR_OBJS) $(LIMERFE_OBJS) $(TCI_OBJS) \
 		$(MIDI_OBJS) $(STEMLAB_OBJS) $(SERVER_OBJS) $(TTS_OBJS)
 	@+make -C libspecbleach
 	@+make -C wdsp
 	$(LINK) -headerpad_max_install_names -o $(PROGRAM) $(OBJS) $(AUDIO_OBJS) $(USBOZY_OBJS)  \
-		$(SOAPYSDR_OBJS) $(MIDI_OBJS) $(STEMLAB_OBJS) $(SERVER_OBJS) $(TTS_OBJS) \
+		$(SOAPYSDR_OBJS) $(LIMERFE_OBJS) $(MIDI_OBJS) $(STEMLAB_OBJS) $(SERVER_OBJS) $(TTS_OBJS) \
 		$(TCI_OBJS) $(LIBS) $(LDFLAGS)
 	@rm -rf pihpsdr.app
 	@mkdir -p pihpsdr.app/Contents/MacOS
@@ -989,6 +1030,11 @@ src/mode_menu.o: src/band.h src/bandstack.h src/filter.h src/mode.h
 src/mode_menu.o: src/new_menu.h src/radio.h src/adc.h src/discovered.h
 src/mode_menu.o: src/receiver.h src/transmitter.h src/vfo.h
 src/new_discovery.o: src/discovered.h src/discovery.h src/message.h
+src/receiver.o: src/rade_rx.h
+src/rade_tx.o: src/rade_tx.h
+src/transmitter.o: src/rade_tx.h
+src/radio.o: src/rade_tx.h
+src/new_menu.o: src/rade_menu.h
 src/new_menu.o: src/about_menu.h src/actions.h src/agc_menu.h src/ant_menu.h
 src/new_menu.o: src/audio.h src/receiver.h src/transmitter.h src/band_menu.h
 src/new_menu.o: src/bandstack_menu.h src/client_server.h src/diversity_auto.h
@@ -1269,3 +1315,8 @@ src/tx_panadapter.o: src/transmitter.h
 src/vfo.o: src/receiver.h src/mode.h
 src/waterfall.o: src/receiver.h
 src/MacTTS.o: src/message.h
+
+# channel list / auto offset (manual dependencies)
+src/channels.o: src/channels.h
+src/channels_menu.o: src/channels.h src/new_menu.h
+src/actions.o src/vfo.o src/radio.o src/soapy_protocol.o src/new_protocol.o src/old_protocol.o src/tx_menu.o src/new_menu.o: src/channels.h

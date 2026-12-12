@@ -445,6 +445,19 @@ int main(int argc, char **argv) {
   t_print("%s: Base priority after adjustment: %d\n", __func__, rc);
   snprintf(name, sizeof(name), "org.g0orx.pihpsdr.pid%d", getpid());
   gtk_disable_setlocale();  // keep having a decimal point as a decimal point
+#ifdef __linux__
+  //
+  // Local modification (operator console): On Raspberry Pi OS Bookworm the
+  // native Wayland backend of GTK aborts piHPSDR with "Error 71 (Protocol
+  // error) dispatching to Wayland display" or "Broken pipe" (opening dialogs
+  // in full-screen mode, start via wayvnc). Running through XWayland avoids
+  // this. A GDK_BACKEND set by the user is never overridden.
+  //
+  if (getenv("GDK_BACKEND") == NULL && getenv("DISPLAY") != NULL && getenv("WAYLAND_DISPLAY") != NULL) {
+    setenv("GDK_BACKEND", "x11", 0);
+    t_print("%s: Wayland session detected, using GDK_BACKEND=x11 (XWayland)\n", __func__);
+  }
+#endif
   pihpsdr = gtk_application_new(name, G_APPLICATION_FLAGS_NONE);
   g_signal_connect(pihpsdr, "activate", G_CALLBACK(activate_pihpsdr), NULL);
   rc = g_application_run(G_APPLICATION(pihpsdr), argc, argv);

@@ -54,6 +54,7 @@
 #include "receiver.h"
 #include "transmitter.h"
 #include "vfo.h"
+#include "channels.h"
 
 #define min(x,y) (x<y?x:y)
 
@@ -989,6 +990,7 @@ static long long channel_freq(int chan) {
     if (vfo[vfonum].xit_enabled) {
       freq += vfo[vfonum].xit;
     }
+    freq += chan_tx_offset();     // auto offset for FM repeaters (0 if off)
     freq -= vfo[vfonum].lo;
   } else {
     //
@@ -1935,6 +1937,7 @@ static void ozy_send_buffer(unsigned char *buffer) {
       if (vfo[v].xit_enabled) {
         TXfreq += vfo[v].xit;
       }
+      TXfreq += chan_tx_offset();     // auto offset for FM repeaters (0 if off)
       //
       // Fast "out-of-band" check. If out-of-band, set TX drive to zero.
       // This already happens during RX and is effective if the
@@ -2350,6 +2353,7 @@ static void ozy_send_buffer(unsigned char *buffer) {
         if (vfo[txvfo].xit_enabled) {
           hl2_iob_tx_freq += vfo[txvfo].xit;
         }
+        hl2_iob_tx_freq += chan_tx_offset();
         hl2_iob_rx1_code = (int)(0.5 + 15.47 * log((double)vfo[VFO_A].frequency / 18748.1));
         hl2_iob_rx2_code = (int)(0.5 + 15.47 * log((double)vfo[VFO_B].frequency / 18748.1));
         // if there is only one RX, send RX1 freq code twice to overwrite any data

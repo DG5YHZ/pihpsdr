@@ -38,6 +38,8 @@ extern void start_encoder_menu(void);
 extern void start_vfo_menu(int vfo);
 extern void start_agc_menu(void);
 extern void start_store_menu(void);
+extern void start_channels_menu(void);
+extern void start_rade_menu(void);
 extern void start_rx_menu(void);
 extern void start_radio_menu(void);
 extern void start_tx_menu(void);
@@ -56,7 +58,9 @@ enum _active_menu {
   NOISE_MENU,
   AGC_MENU,
   VFO_MENU,
-  STORE_MENU
+  STORE_MENU,
+  CHANNELS_MENU,
+  RADE_MENU
 };
 
 extern int active_menu;

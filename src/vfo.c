@@ -47,6 +47,7 @@
 #include "transmitter.h"
 #include "new_protocol.h"
 #include "vfo.h"
+#include "channels.h"
 #include "channel.h"
 #include "toolbar.h"
 #include "rigctl.h"
@@ -625,6 +626,11 @@ void vfo_id_step(int id, int st) {
     update_vfo_step(id, st);
     return;
   }
+  if (chan_mode) {
+    // channel mode: no free tuning, the encoder jumps through the channel list
+    if (id == active_receiver->id) { chan_jump_async(st); }
+    return;
+  }
   if (!locked) {
     long long delta;
     if (vfo[id].ctun) {
@@ -753,6 +759,7 @@ void vfo_id_set_rit_step(int id, int step) {
 // *increases* the RX frequency.
 //
 void vfo_id_move(int id, long long hz, int round) {
+  if (chan_mode && !radio_is_remote) { return; }   // channel mode: no free tuning
   if (!locked) {
     long long delta;
     if (radio_is_remote) {
@@ -836,6 +843,7 @@ void vfo_id_move_to(int id, long long f, int round) {
     send_vfo_move_to(cl_sock_tcp, id, f, round);
     return;
   }
+  if (chan_mode) { return; }   // channel mode: no free tuning
   if (round) {
     f = ROUND(f, 0, vfo[id].step);
   }
@@ -1057,8 +1065,33 @@ void vfo_update(void) {
       break;
     }
     cairo_set_font_size(cr, vfl->size1);
+    double mx = vfl->mode_x;
+    char chname[32];
+    if (chan_display_name(chname, sizeof(chname))) {
+      //
+      // Channel mode: the channel name is put in front of the mode text,
+      // cut such that the mode text still fits (up to the RIT label or the VFO A end).
+      //
+      double limit = (vfl->rit_x > 0) ? (vfl->rit_x - 6) : (vfl->vfo_a_r - 6);
+      cairo_text_extents(cr, temp_text, &extents);
+      double room = limit - mx - extents.x_advance - 12;
+      size_t nl = strlen(chname);
+      while (nl > 0) {
+        chname[nl] = 0;
+        cairo_text_extents(cr, chname, &extents);
+        if (extents.x_advance <= room) { break; }
+        nl--;
+      }
+      chname[nl] = 0;
+      if (nl > 0) {
+        cairo_set_source_rgba(cr, COLOUR_OK);
+        cairo_move_to(cr, mx, vfl->mode_y);
+        cairo_show_text(cr, chname);
+        mx += extents.x_advance + 12;
+      }
+    }
     cairo_set_source_rgba(cr, COLOUR_ATTN);
-    cairo_move_to(cr, vfl->mode_x, vfl->mode_y);
+    cairo_move_to(cr, mx, vfl->mode_y);
     cairo_show_text(cr, temp_text);
   }
   // In what follows, we want to display the VFO frequency
@@ -1259,13 +1292,24 @@ void vfo_update(void) {
   //
   // -----------------------------------------------------------
   if (transmitter != NULL && vfl->xit_x != 0) {
+    long long aoff = chan_tx_offset();
     if (vfo[txvfo].xit_enabled == 0) {
       cairo_set_source_rgba(cr, COLOUR_SHADE);
     } else {
       cairo_set_source_rgba(cr, COLOUR_ATTN);
     }
     int val = vfo[txvfo].xit;
-    if (val < 0) {
+    if (aoff != 0 && vfo[txvfo].xit_enabled == 0) {
+      //
+      // FM auto offset active: show it in place of the (inactive) XIT
+      //
+      cairo_set_source_rgba(cr, COLOUR_ATTN);
+      if (llabs(aoff) >= 1000000LL) {
+        snprintf(temp_text, sizeof(temp_text), "TX%+.1fM", (double) aoff * 1E-6);
+      } else {
+        snprintf(temp_text, sizeof(temp_text), "TX%+dk", (int) (aoff / 1000));
+      }
+    } else if (val < 0) {
       snprintf(temp_text, sizeof(temp_text), "XIT%d", val);
     } else {
       snprintf(temp_text, sizeof(temp_text), "XIT %d", val);
@@ -1694,10 +1738,13 @@ int vfo_get_tx_mode(void) {
 long long vfo_get_tx_freq(void) {
   int txvfo = active_receiver->id;
   if (split) { txvfo = 1 - txvfo; }
+  //
+  // chan_tx_offset() is the "auto offset" for FM repeaters (0 if not active)
+  //
   if (vfo[txvfo].ctun) {
-    return  vfo[txvfo].ctun_frequency;
+    return  vfo[txvfo].ctun_frequency + chan_tx_offset();
   } else {
-    return vfo[txvfo].frequency;
+    return vfo[txvfo].frequency + chan_tx_offset();
   }
 }
 

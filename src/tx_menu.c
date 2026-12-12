@@ -35,6 +35,7 @@
 #include "sliders.h"
 #include "transmitter.h"
 #include "vfo.h"
+#include "channels.h"
 
 static GtkWidget *dialog = NULL;
 static GtkWidget *input;
@@ -87,6 +88,7 @@ enum _tx_choices {
   TX_FM_EMP,
   TX_AUDIO_MON,
   TX_OOB_ALLOWED,
+  TX_AUTO_OFFSET,
   TX_SWRTUNE,
   TX_SWRTUNE_VOLUME,
   TX_ADD_HPSDR_MIC_SAMPLES,
@@ -355,6 +357,11 @@ static void chkbtn_cb(GtkWidget *widget, gpointer data) {
       break;
     case TX_AUDIO_MON:
       transmitter->audiomonitor = v;
+      break;
+    case TX_AUTO_OFFSET:
+      auto_ablage = v;
+      chan_set_dirty();
+      g_idle_add(ext_vfo_update, NULL);
       break;
     case TX_OOB_ALLOWED:
       tx_out_of_band_allowed = v;
@@ -714,6 +721,12 @@ void tx_menu(GtkWidget *parent) {
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), (double) ptt_delay);
   gtk_grid_attach(GTK_GRID(tx_grid), btn, col, row, 1, 1);
   g_signal_connect(btn, "value-changed", G_CALLBACK(spinbtn_cb), GINT_TO_POINTER(TX_PTT_DELAY));
+  row++;
+  col = 0;
+  btn = gtk_check_button_new_with_label("Auto offset (FM repeater, from channel list / ablagen.csv)");
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (btn), auto_ablage);
+  gtk_grid_attach(GTK_GRID(tx_grid), btn, col, row, 4, 1);
+  g_signal_connect(btn, "toggled", G_CALLBACK(chkbtn_cb), GINT_TO_POINTER(TX_AUTO_OFFSET));
   //
   // CFC container and controls therein
   //

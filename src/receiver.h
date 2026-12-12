@@ -207,6 +207,8 @@ typedef struct _receiver {
   GdkPixbuf *pixbuf;
   int mute_when_not_active;
   int audio_channel;                      // STEREO or LEFT or RIGHT
+  int rade_mode;                          // RADE (FreeDV) decoder: 0=off, 1=V1, 2=V2 (RADE=ON builds)
+  int rade_prev;                          // RADE was processing the previous audio block
   int local_audio;                        // local audio selected for RX
   char audio_name[128];                   // name of currently used audio output device
   void *audio_handle;
@@ -326,6 +328,7 @@ extern void   rx_set_filter(RECEIVER *rx);
 extern void   rx_set_framerate(RECEIVER *rx);
 extern void   rx_set_frequency(RECEIVER *rx, long long frequency);
 extern void   rx_set_mode(const RECEIVER* rx);
+extern int    rx_set_rade(RECEIVER *rx, int mode, char *err, int errlen);
 extern void   rx_set_noise(const RECEIVER *rx);
 extern void   rx_set_notch(const RECEIVER *rx);
 extern void   rx_set_offset(const RECEIVER *rx);

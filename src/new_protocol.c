@@ -60,6 +60,7 @@
 #include "toolbar.h"
 #include "transmitter.h"
 #include "vfo.h"
+#include "channels.h"
 
 #ifdef DUMP_TX_DATA
   double dumpiqi[1000000];
@@ -732,6 +733,7 @@ static void new_protocol_high_priority(void) {
   if (vfo[txvfo].xit_enabled) {
     txfreq += vfo[txvfo].xit;
   }
+  txfreq += chan_tx_offset();     // auto offset for FM repeaters (0 if off)
   // apply *relative* frequency calibration to the DUC frequency
   freq = txfreq - vfo[txvfo].lo;  // uncorrected DUC freq
   DUCfrequency = calibrated_frequency(freq);

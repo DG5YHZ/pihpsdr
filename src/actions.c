@@ -43,6 +43,7 @@
 #include "store.h"
 #include "toolbar.h"
 #include "vfo.h"
+#include "channels.h"
 
 //
 // The "short button text" (button_str) needs to be present in ALL cases, and must be different
@@ -1593,7 +1594,12 @@ int process_action(gpointer data) {
       acc += (int) a->val;
       int new = acc / vfo_encoder_divisor;
       if (new != 0) {
-        vfo_step(new);
+        if (channels_menu_is_open()) {
+          // channel list open: encoder scrolls the list instead of tuning
+          channels_menu_scroll(new);
+        } else {
+          vfo_step(new);
+        }
         acc -= new*vfo_encoder_divisor;
       }
     }
