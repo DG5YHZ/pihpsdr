@@ -1,3 +1,8 @@
+> **Fork von DG5YHZ:** Dieser Branch (`dg5yhz-rade`) enthält zusätzlich RADE (FreeDV),
+> FreeDV Reporter, LimeRFE-Ansteuerung und eine Kanalliste. Beschreibung:
+> [README_DG5YHZ.md](README_DG5YHZ.md), Bauanleitung: [BAUANLEITUNG_DG5YHZ.md](BAUANLEITUNG_DG5YHZ.md).
+> Der folgende Text ist das unveränderte Original von DL1YCF.
+
 <p align="center">
 <img src="release/pihpsdr/piHPSDRv3_logo.png" width="300" height="300">
 </p>

@@ -2,6 +2,7 @@
 
 Fork von [dl1ycf/pihpsdr](https://github.com/dl1ycf/pihpsdr), Basis: Commit `7060cabd`.
 Alles Weitere zu piHPSDR steht im ursprünglichen `README.md`.
+Ausführliche Bauanleitung: [BAUANLEITUNG_DG5YHZ.md](BAUANLEITUNG_DG5YHZ.md).
 
 **Status: experimentell.** Entwickelt und getestet auf einem Raspberry Pi 5. Ein
 Bau auf einem frischen System und der Betrieb auf dem Pi 4 sind noch nicht
