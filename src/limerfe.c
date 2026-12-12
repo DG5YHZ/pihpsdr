@@ -30,8 +30,13 @@
 * reply to CONFIG/MODE echoes the command byte in buf[0] and a result
 * code in buf[1].
 *
-* STATUS: prototype, written for experimentation against dl1ycf/pihpsdr.
-* Not yet wired into make.config.pihpsdr / the GUI. See limerfe.h.
+* ATTRIBUTION: the command codes, buffer sizes and frame layout follow
+* myriadrf/LimeSuite (src/limeRFE/limeRFE_cmd.cpp, limeRFE_constants.h),
+* which is distributed under the Apache License 2.0 (file COPYING of that
+* repository; the two source files carry no header of their own). This file
+* is an independent re-implementation; see THIRD_PARTY_NOTICES.md.
+*
+* STATUS: prototype, see limerfe.h (wired via Makefile LIMERFE=ON).
 */
 
 // Needed for CRTSCTS (termios.h) and usleep() (unistd.h) under strict

@@ -92,10 +92,16 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### LimeRFE-Protokoll (`src/limerfe.c/.h`)
+### LimeRFE-Ansteuerung (`src/limerfe.c/.h`)
 
-Eigene Implementierung ohne externe Bibliothek nach dem dokumentierten seriellen
-Protokoll des LimeRFE aus LimeSuite (Lime Microsystems, Apache-2.0).
+Eigene Implementierung ohne LimeSuite-Bibliothek. Befehlscodes, Puffergrößen
+und Rahmenaufbau des seriellen Protokolls folgen dem Quellcode von LimeSuite
+(`src/limeRFE/limeRFE_cmd.cpp`, `limeRFE_constants.h`, Apache-2.0, siehe
+`THIRD_PARTY_NOTICES.md`). Die beiden Dateien tragen selbst keinen Lizenzkopf; die
+Lizenz steht in der Datei `COPYING` des Repositories myriadrf/LimeSuite.
+Apache-2.0-Code darf in ein GPL-3-Werk übernommen werden. Die Dateien
+`limerfe.c/.h` nennen keinen Rechteinhaber; hier wird DG5YHZ angenommen
+(bitte bestätigen).
 
 ## 3. Nicht Teil dieses Pakets (wird beim Bauen geladen oder installiert)
 
