@@ -40,5 +40,4 @@ trägt jeder selbst ein.
 ## Lizenz
 
 GPL-3.0-or-later für unseren Anteil, Details und Herkunft fremder Teile in
-`LIZENZ_DG5YHZ.md`. Der Commit-Autor ist ein Platzhalter und vor dem
-Veröffentlichen zu ersetzen.
+`LIZENZ_DG5YHZ.md`.
