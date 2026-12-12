@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DG5YHZ  (see LIZENZ_DG5YHZ.md)
 /* Channel list menu (FM repeater channels, CHIRP CSV).
  * The list is editable; the VFO encoder scrolls the list while the menu is open.
  */

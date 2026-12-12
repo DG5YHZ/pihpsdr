@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DG5YHZ  (see LIZENZ_DG5YHZ.md)
 /*
  * fdv_reporter.h  --  FreeDV Reporter client (qso.freedv.org)
  *

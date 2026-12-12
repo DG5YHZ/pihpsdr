@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DG5YHZ  (see LIZENZ_DG5YHZ.md)
 /* FreeDV Reporter for piHPSDR: station window, and the timer that tells the
  * reporter client (reporter.c) what the radio is doing.  Behaves like FreeDV:
  * visible only while RADE is in use, reports frequency, TX state, status

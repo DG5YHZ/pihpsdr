@@ -19,3 +19,13 @@ LINUX/SoapySDR
 LINUX/SoapyPlutoSDR
 LINUX/SoapyRTLSDR
 release/LatexManual/piHPSDR-Manual.pdf
+
+# lokale Laufzeit-/Build-Dateien
+*.props
+dxhistory.db*
+dxspots.csv
+log
+build.log
+pihpsdr
+*.o
+*.a

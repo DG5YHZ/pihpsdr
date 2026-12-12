@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DG5YHZ  (see LIZENZ_DG5YHZ.md)
 /*
  * rade_text_rx.h  --  decode the callsign of the other station (RADE V1, V2)
  *

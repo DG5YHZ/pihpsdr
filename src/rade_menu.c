@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 DG5YHZ  (see LIZENZ_DG5YHZ.md)
 /* RADE (FreeDV) receive menu for piHPSDR
  *
  * Selects RADE off / V1 / V2 for the active receiver and shows the decoder status.
