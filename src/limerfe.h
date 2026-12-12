@@ -1,5 +1,5 @@
-/* Copyright (C)
-* 2026 - Prototype integration for LimeRFE front-end support
+/* Copyright (C) 2026 DG5YHZ
+* Prototype integration for LimeRFE front-end support (written with AI assistance)
 *
 *   This program is free software: you can redistribute it and/or modify
 *   it under the terms of the GNU General Public License as published by

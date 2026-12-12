@@ -100,8 +100,7 @@ und Rahmenaufbau des seriellen Protokolls folgen dem Quellcode von LimeSuite
 `THIRD_PARTY_NOTICES.md`). Die beiden Dateien tragen selbst keinen Lizenzkopf; die
 Lizenz steht in der Datei `COPYING` des Repositories myriadrf/LimeSuite.
 Apache-2.0-Code darf in ein GPL-3-Werk übernommen werden. Die Dateien
-`limerfe.c/.h` nennen keinen Rechteinhaber; hier wird DG5YHZ angenommen
-(bitte bestätigen).
+`limerfe.c/.h` wurden im Auftrag von DG5YHZ mit KI-Unterstützung erstellt; Rechteinhaber ist DG5YHZ.
 
 ## 3. Nicht Teil dieses Pakets (wird beim Bauen geladen oder installiert)
 
